@@ -1,3 +1,3 @@
-"""synthetic-focus-group: a multi-agent synthetic focus group with built-in reliability checks."""
+"""synthetic-focus-group: run a focus group with AI participants on any topic."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

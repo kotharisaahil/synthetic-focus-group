@@ -19,23 +19,23 @@ def _rng(*parts: Any) -> random.Random:
     return random.Random(int.from_bytes(hashlib.sha256(key).digest()[:8], "big"))
 
 
-OPENERS = ["Honestly, for me", "The way I see it,", "Speaking for my household,", "I'll be blunt:", "Good question."]
+OPENERS = ["Honestly, for me", "The way I see it,", "Speaking for myself,", "I'll be blunt:", "Good question."]
 BODIES = [
-    "it comes down to whether it fits my routine.",
-    "price is the first thing I look at.",
-    "I'd need to try it before I believed any of that.",
-    "the claims sound nice but I've heard them before.",
-    "if it tastes right, I'm not that fussy about the rest.",
-    "I care more about what's in it than what it costs.",
-    "I don't trust a label just because it says sustainable.",
-    "I'd pay a bit more if it actually lasted longer in the fridge.",
+    "it comes down to whether it fits my day.",
+    "cost is the first thing I think about.",
+    "I'd need to see it work before I believed any of that.",
+    "it sounds nice, but I've heard promises like that before.",
+    "if it saves me time, I'm not that fussy about the rest.",
+    "I care more about who it helps than what it costs.",
+    "I don't trust it just because someone says it's better.",
+    "I'd put up with a bit more hassle if it actually lasted.",
 ]
-CLOSERS = ["", " That's the deal-breaker for me.", " I'd still compare it with what I buy now.", " Maybe if it were on sale."]
+CLOSERS = ["", " That's the deal-breaker for me.", " I'd still compare it with how things are now.", " Maybe if I saw someone else go first."]
 
 THEME_RULES = [
-    ("Price decides whether people try it", r"price|\bpay\b|cost|on sale", "most"),
-    ("Claims are met with skepticism", "claim|trust|label|believe", "several"),
-    ("Taste and routine drive repeat purchase", "taste|routine|try|fridge", "several"),
+    ("Cost was an early concern", r"\bcosts?\b", "negative"),
+    ("Some doubted the claims", "promises|trust|believed", "mixed"),
+    ("Convenience mattered", "my day|time|hassle", "positive"),
 ]
 
 
@@ -55,10 +55,10 @@ class MockProvider:
         p = meta["persona"]
         r = _rng("backstory", p["id"])
         traits = "; ".join(p["described"][:3])
-        quirk = r.choice(["reads every label twice", "keeps a spreadsheet of grocery prices", "shops at two stores to get the best deals", "never switches brands without a coupon"])
+        quirk = r.choice(["reads the instructions twice", "keeps a spreadsheet for everything", "asks three friends before deciding", "never changes a plan without a good reason"])
         return (
             f"[MOCK] {p['name']} is a synthetic test participant ({traits}). "
-            f"They shop for this category every week and usually stick with what they know. "
+            f"This topic comes up in their week, and they usually stick with what they know. "
             f"Friends know them as someone who {quirk}."
         )
 
@@ -113,10 +113,10 @@ class MockProvider:
     def _analyst(self, meta: dict) -> str:
         lines: list[list[str]] = meta.get("lines", [])
         themes = []
-        for title, pattern, prevalence in THEME_RULES:
+        for title, pattern, tone in THEME_RULES:
             quotes = []
             for speaker, text in lines:
-                if len(quotes) >= 2 or speaker in {q["speaker"] for q in quotes}:
+                if speaker in {q["speaker"] for q in quotes}:
                     continue
                 sentences = re.split(r"(?<=[.!?])\s+", text.strip())
                 match = next((x for x in sentences if re.search(pattern, x, re.I)), None)
@@ -124,16 +124,29 @@ class MockProvider:
                     quotes.append({"speaker": speaker, "quote": match})
             themes.append({
                 "title": title,
-                "description": "[MOCK] Theme assembled by keyword matching in the offline test provider.",
-                "prevalence": prevalence,
+                "description": "[MOCK] A description of the theme would go here.",
+                "meaning": "[MOCK] Relevance to the research question would go here.",
+                "tone": tone,
                 "quotes": quotes,
             })
         return json.dumps({
-            "headline": "[MOCK] Offline test run: findings below exercise the pipeline, not real research.",
-            "summary": "[MOCK] This report was produced by the offline test provider. Run with a real provider to get an actual analysis.",
+            "headline": "[MOCK] The answer to the research question would go here.",
+            "summary": "[MOCK] A short summary of the findings would go here.",
             "themes": themes,
-            "disagreements": ["[MOCK] Participants split on whether price or taste matters more."],
-            "open_questions": ["[MOCK] How would results differ with real respondents?"],
+            "answers": [{"topic": i, "answer": "[MOCK] A summary of the answers would go here."} for i in range(1, meta.get("topics", 0) + 1)],
+            "next_steps": ["[MOCK] A suggested action would go here.", "[MOCK] Another suggested action would go here."],
+            "disagreements": ["[MOCK] A difference between participants would go here."],
+            "open_questions": ["[MOCK] An open question would go here."],
+        })
+
+    def _check(self, meta: dict) -> str:
+        return json.dumps({"supports": list(range(1, meta["quotes"] + 1)), "leave_out": []})
+
+    def _review(self, meta: dict) -> str:
+        return json.dumps({
+            "verdict": "[MOCK] Offline test review. Run it with a real provider for actual feedback.",
+            "audience": "[MOCK] Not assessed.",
+            "issues": [{"where": meta["first_question"], "problem": "[MOCK] Example of a problem.", "suggestion": "[MOCK] Example of a fix."}],
         })
 
     def _interview(self, meta: dict) -> str:

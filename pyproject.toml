@@ -4,13 +4,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "synthetic-focus-group"
-version = "0.1.0"
-description = "A multi-agent synthetic focus group: an AI moderator runs a discussion with sampled persona agents, then measures how trustworthy the output is."
+version = "0.2.0"
+description = "Run a focus group with AI participants on any topic, and get a report with themes, quotes, and next steps."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 authors = [{ name = "Saahil Kothari" }]
-keywords = ["llm", "agents", "focus-group", "market-research", "synthetic-respondents"]
+keywords = ["llm", "agents", "focus-group", "user-research", "market-research", "synthetic-respondents"]
 dependencies = [
   "pydantic>=2.5",
   "pyyaml>=6.0",
@@ -22,6 +22,7 @@ dependencies = [
 anthropic = ["anthropic>=0.40"]
 openai = ["openai>=1.40"]
 all = ["anthropic>=0.40", "openai>=1.40"]
+twins = ["huggingface_hub>=0.23"]
 dev = ["pytest>=8.0"]
 
 [project.scripts]

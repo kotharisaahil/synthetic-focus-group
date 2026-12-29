@@ -2,7 +2,7 @@ import random
 import statistics
 
 from sfg.config import CategoricalDim, LognormalDim, ScaleDim, UniformDim
-from sfg.sampling import assign_names, describe, draw_value, format_range, lognormal_params, sample_population
+from sfg.sampling import assign_names, describe, draw_value, format_range, lognormal_params, quota_draws, sample_population
 
 
 def test_lognormal_recovers_median_and_p90():
@@ -48,11 +48,36 @@ def test_sampling_is_reproducible(study):
     assert a == b
 
 
-def test_small_samples_avoid_repeating_categorical_cells(study):
-    people = sample_population(study, 12, random.Random(0))
-    cats = [d.name for d in study.population if d.type == "categorical"]
-    combos = [tuple(p[c] for c in cats) for p in people]
-    assert len(set(combos)) == len(combos)
+def test_every_panel_matches_the_category_shares_in_the_study(study):
+    """Regression: refusing repeated combinations over-picked rare types (55% daily drinkers became 38% of 24)."""
+    cats = [d for d in study.population if d.type == "categorical"]
+    for n in (6, 12, 24, 60):
+        for seed in range(50):
+            people = sample_population(study, n, random.Random(seed))
+            for d in cats:
+                for label, pct in d.options.items():
+                    seats = sum(p[d.name] == label for p in people)
+                    assert abs(seats - n * pct / 100) < 1 + 1e-9, (n, seed, label)
+
+
+def test_quotas_are_right_on_average_even_when_shares_dont_divide_evenly():
+    dim = CategoricalDim(type="categorical", name="habit", options={"a": 55, "b": 30, "c": 15})
+    draws = [v for seed in range(4000) for v in quota_draws(dim, 5, random.Random(seed))]
+    for label, pct in dim.options.items():
+        assert abs(draws.count(label) / len(draws) - pct / 100) < 0.01
+
+
+def test_quotas_do_not_tie_attributes_together(study):
+    """Each attribute is shuffled on its own, so high age never goes with high income by construction."""
+    people = [p for seed in range(400) for p in sample_population(study, 12, random.Random(seed))]
+    older = [p["price_sensitivity"] for p in people if p["age"] > 41]
+    younger = [p["price_sensitivity"] for p in people if p["age"] <= 41]
+    assert abs(statistics.mean(older) - statistics.mean(younger)) < 0.15
+
+
+def test_zero_share_options_are_never_drawn():
+    dim = CategoricalDim(type="categorical", name="x", options={"never": 0, "a": 50, "b": 50, "also never": 0})
+    assert set(quota_draws(dim, 200, random.Random(1))) == {"a", "b"}
 
 
 def test_names_are_unique_for_the_whole_study():

@@ -10,4 +10,5 @@ build/
 .env.*
 !.env.example
 runs/
+/panels/
 .DS_Store

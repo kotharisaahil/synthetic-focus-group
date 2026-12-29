@@ -11,17 +11,26 @@ EXAMPLE = str(Path(__file__).resolve().parents[1] / "examples" / "oat-milk-conce
 runner = CliRunner()
 
 
-def test_validate_and_personas():
-    assert runner.invoke(cli.app, ["validate", EXAMPLE]).exit_code == 0
-    out = runner.invoke(cli.app, ["personas", EXAMPLE, "--n", "5"])
-    assert out.exit_code == 0 and "Sample vs. spec" in out.output
-
-
 def test_invalid_study_fails_cleanly(tmp_path):
     bad = tmp_path / "bad.yaml"
     bad.write_text("title: x\n")
-    out = runner.invoke(cli.app, ["validate", str(bad)])
+    out = runner.invoke(cli.app, ["check", str(bad)])
     assert out.exit_code == 1 and "problems" in out.output
+
+
+def test_a_typo_in_the_file_is_explained_not_dumped(tmp_path):
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("title: x\nprobes: [Who decides?]\n")
+    out = runner.invoke(cli.app, ["check", str(bad)])
+    assert out.exit_code == 1 and "near line 2" in " ".join(out.output.split()) and "Traceback" not in out.output
+
+
+def test_the_study_in_the_readme_is_valid(tmp_path):
+    readme = (Path(EXAMPLE).parents[1] / "README.md").read_text(encoding="utf-8")
+    study = next(b.split("```")[0] for b in readme.split("```yaml\n")[1:] if b.startswith("title:"))
+    (tmp_path / "s.yaml").write_text(study, encoding="utf-8")
+    out = runner.invoke(cli.app, ["check", str(tmp_path / "s.yaml")])
+    assert out.exit_code == 0, out.output
 
 
 def test_mock_run_writes_a_report(tmp_path):

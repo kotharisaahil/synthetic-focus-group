@@ -86,13 +86,7 @@ class ParticipantAgent:
         self.study = study
         self.llm = llm
         self.roommates = roommates
-        self.system = prompts.PARTICIPANT_SYSTEM.format(
-            name=persona.name,
-            profile=persona.profile(study),
-            backstory=persona.backstory,
-            anchors=persona.anchors(study),
-            stimulus=study.stimulus,
-        ) + prompts.language_note(study.language)
+        self.system = persona.system_prompt(study) + prompts.language_note(study.language)
 
     def speak(self, context: list[Turn], own_earlier: list[str], utterance: str, addressed: bool, meta: dict) -> str:
         """Reply to the moderator.
@@ -217,7 +211,7 @@ class ModeratorAgent:
         self.names = names
         self.system = prompts.MODERATOR_SYSTEM.format(
             objective=study.objective,
-            stimulus=study.stimulus,
+            about=study.about,
             roster=", ".join(names),
         ) + prompts.language_note(study.language, "everything you say to participants")
 
@@ -267,17 +261,38 @@ class Quote(BaseModel):
 class Theme(BaseModel):
     title: str
     description: str
-    prevalence: str = "several"
-    quotes: list[Quote] = Field(default_factory=list)
+    meaning: str = ""  # so what: why it matters for the question being asked
+    tone: str = "mixed"  # positive, negative, or mixed
+    quotes: list[Quote] = Field(default_factory=list)  # one per person who raised it, strongest first
+    sources: list[str] = Field(default_factory=list)  # large studies: the group findings this combines
+
+    @property
+    def people(self) -> list[str]:
+        """Who raised it. Counted from checked quotes, never from the model's own tally."""
+        return list(dict.fromkeys(q.speaker for q in self.quotes))
+
+
+class Answer(BaseModel):
+    topic: int  # 1-based position in the discussion guide
+    answer: str
 
 
 class Analysis(BaseModel):
     headline: str
     summary: str
     themes: list[Theme]
+    answers: list[Answer] = Field(default_factory=list)
     disagreements: list[str] = Field(default_factory=list)
+    next_steps: list[str] = Field(default_factory=list)
     open_questions: list[str] = Field(default_factory=list)
     quotes_removed: int = 0
+    themes_removed: int = 0
+    quotes_unsupported: int = 0
+
+
+class EvidenceCheck(BaseModel):
+    supports: list[int] = Field(default_factory=list)
+    leave_out: list[int] = Field(default_factory=list)
 
 
 _PUNCT = str.maketrans({"“": '"', "”": '"', "‘": "'", "’": "'", "–": "-", "—": "-"})
@@ -327,12 +342,60 @@ def validate_quotes(analysis: Analysis, turns: list[Turn], names: list[str]) -> 
                 kept.append(Quote(speaker=who, quote=q.quote.strip().strip('"“”')))
             else:
                 removed += 1
-        themes.append(theme.model_copy(update={"quotes": kept}))
-    return analysis.model_copy(update={"themes": themes, "quotes_removed": analysis.quotes_removed + removed})
+        if kept:
+            themes.append(theme.model_copy(update={"quotes": kept}))
+    # Most widely raised first. A theme nobody can be quoted on is an opinion of the model's, so it goes.
+    themes.sort(key=lambda t: len(t.people), reverse=True)
+    return analysis.model_copy(update={
+        "themes": themes,
+        "quotes_removed": analysis.quotes_removed + removed,
+        "themes_removed": analysis.themes_removed + len(analysis.themes) - len(themes),
+    })
+
+
+def combine_quotes(final: Analysis, per_group: dict[int, Analysis]) -> Analysis:
+    """Give each combined theme the quotes of the group themes it came from, so nobody drops out of the count."""
+    found = {f"{g}.{i}": t for g, a in per_group.items() for i, t in enumerate(a.themes, 1)}
+    themes = []
+    for theme in final.themes:
+        quotes = list(theme.quotes)
+        for source in theme.sources:
+            if source.strip() in found:
+                quotes += found[source.strip()].quotes
+        unique = {(q.speaker, q.quote): q for q in quotes}
+        themes.append(theme.model_copy(update={"quotes": list(unique.values())}))
+    return final.model_copy(update={"themes": themes})
+
+
+def check_evidence(study: Study, llm: LLM, analysis: Analysis) -> Analysis:
+    """A second reading of every theme: does each quote show the theme is true for the person who said it?
+
+    A quote can be word for word and still not belong, e.g. "I'm fine starting a chat" under "wanted
+    help starting conversations". Those are dropped before anyone is counted.
+    """
+
+    def supported(theme: Theme) -> Theme:
+        listed = "\n".join(f'{i}. {q.speaker}: "{q.quote}"' for i, q in enumerate(theme.quotes, 1))
+        verdict = llm.json(
+            "check", prompts.CHECK_SYSTEM,
+            prompts.CHECK_USER.format(title=theme.title, description=theme.description, quotes=listed),
+            EvidenceCheck, temperature=0.0, max_tokens=1500, meta={"quotes": len(theme.quotes)},
+        )
+        out = set(verdict.leave_out) - set(verdict.supports)
+        return theme.model_copy(update={"quotes": [q for i, q in enumerate(theme.quotes, 1) if i not in out]})
+
+    checked = parallel_map(supported, analysis.themes, study.models.max_parallel_calls)
+    themes = sorted((t for t in checked if t.quotes), key=lambda t: len(t.people), reverse=True)
+    return analysis.model_copy(update={
+        "themes": themes,
+        "quotes_unsupported": sum(len(t.quotes) for t in analysis.themes) - sum(len(t.quotes) for t in checked),
+        "themes_removed": analysis.themes_removed + len(checked) - len(themes),
+    })
 
 
 # Above this much transcript, analyze each group separately, then combine (about 30k tokens).
 ANALYST_SINGLE_PASS_CHARS = 120_000
+ANALYST_SINGLE_PASS_PEOPLE = 36  # and above this many people, one reply can't quote everyone
 
 
 def _analyst_call(study: Study, llm: LLM, user: str, lines: list[Turn], names: list[str]) -> Analysis:
@@ -342,12 +405,26 @@ def _analyst_call(study: Study, llm: LLM, user: str, lines: list[Turn], names: l
         user,
         Analysis,
         temperature=0.2,
-        max_tokens=12000,
-        meta={"names": names, "lines": [[t.speaker, t.text] for t in lines if t.kind == "participant"]},
+        max_tokens=20000,
+        meta={"topics": len(study.guide), "names": names, "lines": [[t.speaker, t.text] for t in lines if t.kind == "participant"]},
     )
 
 
+def guide_text(study: Study) -> str:
+    return "\n".join(f"{i}. {t.title}: {t.question}" for i, t in enumerate(study.guide, 1))
+
+
 def analyze(
+    study: Study, llm: LLM, turns: list[Turn], names: list[str], ratings_text: str, progress=None
+) -> Analysis:
+    """Write the findings, then check that every quote is real and supports the theme it's listed under."""
+    analysis = _write_findings(study, llm, turns, names, ratings_text, progress)
+    if progress:
+        progress("Checking the evidence behind each theme")
+    return check_evidence(study, llm, analysis)
+
+
+def _write_findings(
     study: Study, llm: LLM, turns: list[Turn], names: list[str], ratings_text: str, progress=None
 ) -> Analysis:
     """Write the findings. Small studies get one pass over the full transcript. Large ones are
@@ -360,10 +437,11 @@ def analyze(
 
     def user_for(transcript: str) -> str:
         return prompts.ANALYST_USER.format(
-            objective=study.objective, stimulus=study.stimulus, ratings=ratings_text, transcript=transcript
+            objective=study.objective, about=study.about, ratings=ratings_text or "(this study had no private ratings)",
+            guide=guide_text(study), transcript=transcript
         )
 
-    if len(groups) == 1 or len(full) <= ANALYST_SINGLE_PASS_CHARS:
+    if len(groups) == 1 or (len(full) <= ANALYST_SINGLE_PASS_CHARS and len(names) <= ANALYST_SINGLE_PASS_PEOPLE):
         return validate_quotes(_analyst_call(study, llm, user_for(full), turns, names), turns, names)
 
     def one_group(g: int) -> Analysis:
@@ -375,20 +453,38 @@ def analyze(
     if progress:
         progress("Analyst is combining the groups")
     findings = json.dumps(
-        [{"group": g, **a.model_dump(exclude={"quotes_removed"})} for g, a in zip(groups, per_group)], indent=1
+        [
+            {
+                "group": g,
+                **a.model_dump(exclude={"quotes_removed", "themes_removed", "themes"}),
+                "themes": [
+                    {
+                        "id": f"{g}.{i}", "title": t.title, "description": t.description, "tone": t.tone,
+                        "raised_by": len(t.people), "example": t.quotes[0].quote,
+                    }
+                    for i, t in enumerate(a.themes, 1)
+                ],
+            }
+            for g, a in zip(groups, per_group)
+        ],
+        indent=1,
     )
     final = _analyst_call(
         study,
         llm,
         prompts.ANALYST_SYNTH_USER.format(
             objective=study.objective,
-            stimulus=study.stimulus,
+            about=study.about,
             n=len(groups),
-            ratings=ratings_text,
+            ratings=ratings_text or "(this study had no private ratings)",
+            guide=guide_text(study),
             group_findings=findings,
         ),
         turns,
         names,
     )
-    final = validate_quotes(final, turns, names)
+    combined = validate_quotes(combine_quotes(final, dict(zip(groups, per_group))), turns, names)
+    if not combined.themes:  # the ids came back wrong, so show each group's own strongest theme instead
+        combined = combined.model_copy(update={"themes": [a.themes[0] for a in per_group if a.themes][:6]})
+    final = combined
     return final.model_copy(update={"quotes_removed": final.quotes_removed + sum(a.quotes_removed for a in per_group)})

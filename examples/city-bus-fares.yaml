@@ -1,0 +1,110 @@
+# A public policy question, with real US adults that come with the tool.
+# See who you can filter for:   sfg panel show us-adults
+
+title: Free weekday buses
+objective: >
+  Find out how residents feel about free weekday buses paid for by higher parking fees, what
+  they see as unfair about it, and what would change their minds.
+topic: getting around town on a normal weekday
+stimulus: >
+  The city proposes making all local buses free on weekdays. To pay for it, street parking
+  downtown would go from $2 to $3.50 an hour, and the free first 30 minutes would end. The
+  change would be tried for one year, then put to a public vote.
+
+groups: 2
+group_size: 6
+seed: 42
+
+panel:
+  file: us-adults
+  where:
+    age: [18-29, 30-49, 50-64]
+
+population:
+  # Known about each person: these stay together, the way each one answered.
+  - name: age
+    type: panel_category
+    column: age
+
+  - name: income
+    label: household income
+    type: panel_category
+    column: income
+
+  - name: employment
+    type: panel_category
+    column: employment
+
+  - name: spending_style
+    label: how easily they spend money
+    type: panel_scale
+    column: spending_style
+    low: 1
+    high: 11
+    low_label: tightwad, finds it hard to spend money
+    high_label: spendthrift, finds it hard to control spending
+
+  - name: green_values
+    label: concern about environmental impact
+    type: panel_scale
+    column: green_values
+    low: 1
+    high: 5
+    low_label: does not factor it into daily choices at all
+    high_label: actively changes habits to reduce impact
+
+  # Not known about them, so drawn from the shares below. The report says so.
+  - name: travel_mode
+    label: how they usually get around
+    type: categorical
+    options:
+      drives almost everywhere: 65
+      mix of driving and transit: 20
+      relies on buses, walking, or cycling: 15
+
+ratings:
+  - id: support
+    label: Support for the plan
+    question: How do you feel about this plan overall?
+    low_label: strongly against it
+    high_label: strongly in favor of it
+    expect:
+      - attribute: green_values
+        direction: positive
+
+  - id: fairness
+    label: Fairness
+    question: How fair is this plan to people like you?
+    low_label: very unfair
+    high_label: very fair
+
+guide:
+  - title: Getting around today
+    question: Walk me through how you got around on a recent weekday. What was the most annoying part?
+    probes:
+      - When did you last take a bus here, if ever?
+      - What would have made that day easier?
+    max_turns: 8
+
+  - title: First reaction
+    question: You have read the proposal. What is your honest first reaction?
+    probes:
+      - Which part stood out?
+      - Who do you think wins and who loses?
+    max_turns: 9
+
+  - title: Paying for it
+    question: The money comes from parking. How does that sit with you?
+    probes:
+      - What would be a fairer way to pay for it?
+      - How would it change what you do downtown?
+    max_turns: 9
+
+  - title: The trial year
+    question: What would you need to see in that first year to vote for keeping it?
+    probes:
+      - What would make you vote against it?
+    max_turns: 8
+
+models:
+  provider: anthropic

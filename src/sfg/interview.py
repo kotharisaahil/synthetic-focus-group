@@ -42,6 +42,9 @@ def load_run(run_dir: str | Path) -> SessionResult:
         analysis=Analysis.model_validate(data["analysis"]),
         guardrail_events=data.get("guardrail_events", []),
         usage=data.get("usage", {}),
+        panel=data.get("panel"),
+        asked_again=data.get("asked_again", 0),
+        finished=data.get("finished", ""),
     )
 
 
@@ -57,19 +60,13 @@ class Interview:
     @property
     def system(self) -> str:
         study, p = self.result.study, self.persona
-        base = prompts.PARTICIPANT_SYSTEM.format(
-            name=p.name,
-            profile=p.profile(study),
-            backstory=p.backstory,
-            anchors=p.anchors(study),
-            stimulus=study.stimulus,
-        )
+        base = p.system_prompt(study)
         own = {(r.item_id, r.phase): r.rating for r in self.result.ratings if r.persona_id == p.id}
         ratings = "\n".join(
             f"- {item.question} Before the discussion: {own.get((item.id, 'pre'), '?')}, "
             f"after: {own.get((item.id, 'post'), '?')} (scale {item.low} to {item.high})"
             for item in study.ratings
-        )
+        ) or "(there were no private cards in this session)"
         transcript = format_turns([t for t in self.result.turns if t.group == p.group])
         return base + prompts.INTERVIEW_CONTEXT.format(
             transcript=transcript, ratings=ratings, anchors=p.anchors(study)

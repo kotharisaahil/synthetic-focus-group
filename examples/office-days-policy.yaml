@@ -1,0 +1,102 @@
+# Employees reacting to a draft internal policy.
+
+title: Three days in the office
+objective: >
+  Learn how staff would react to a fixed three-day office week, which teams it would hit
+  hardest, and what would make it workable before it is announced.
+topic: where and how people get their work done
+stimulus: >
+  Draft policy: from next quarter, everyone works from the office Tuesday, Wednesday, and
+  Thursday. Mondays and Fridays are flexible. Exceptions need approval from a department head
+  and are reviewed every six months. Desks are shared and booked through an app.
+
+groups: 3
+group_size: 5
+seed: 5
+
+population:
+  - name: role
+    type: categorical
+    options:
+      engineering or data: 35
+      customer support: 25
+      sales or marketing: 25
+      finance or HR: 15
+
+  - name: people_manager
+    label: manages other people
+    type: categorical
+    options:
+      "yes": 25
+      "no": 75
+
+  - name: commute
+    label: one-way commute
+    type: lognormal
+    median: 35
+    p90: 75
+    integer: true
+    unit: minutes
+
+  - name: caring
+    label: looks after children or relatives
+    type: categorical
+    options:
+      yes, most weekdays: 35
+      not regularly: 65
+
+  - name: office_value
+    label: how much they get from being in the office
+    type: scale
+    mean: 4
+    sd: 1.8
+    low_label: gets nothing done there and goes only when told to
+    high_label: does their best work around other people
+
+ratings:
+  - id: support
+    label: Support for the policy
+    question: How do you feel about this policy overall?
+    low_label: strongly against it
+    high_label: strongly in favor of it
+    expect:
+      - attribute: office_value
+        direction: positive
+
+  - id: job_search
+    label: Would look elsewhere
+    question: If this started next quarter, how likely would you be to look for another job?
+    low_label: not at all likely
+    high_label: very likely
+    expect:
+      - attribute: commute
+        direction: positive
+
+guide:
+  - title: A normal week
+    question: Describe where you worked last week and how you decided.
+    probes:
+      - What do you save for days in the office?
+    max_turns: 7
+
+  - title: First reaction
+    question: You have read the draft. What is your honest first reaction?
+    probes:
+      - Which sentence bothered you most, or reassured you most?
+      - What do you think is the reason behind it?
+    max_turns: 9
+
+  - title: Practical effects
+    question: What would you have to change at home or on your team to make this work?
+    probes:
+      - What happens on a day when that falls through?
+    max_turns: 9
+
+  - title: Making it workable
+    question: What one change to the draft would make the biggest difference?
+    probes:
+      - Who should decide on exceptions?
+    max_turns: 8
+
+models:
+  provider: anthropic

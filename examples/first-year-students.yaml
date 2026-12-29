@@ -1,0 +1,90 @@
+# No product and nothing to react to: a group talking about their own experience.
+
+title: Settling in at university
+objective: >
+  Understand what makes first-year students feel at home, or not, in their first two months,
+  and what they wish someone had told them.
+topic: settling in at university as a first-year student
+
+groups: 2
+group_size: 6
+seed: 11
+
+population:
+  - name: living
+    label: where they live
+    type: categorical
+    options:
+      on-campus housing: 60
+      off campus with other students: 15
+      at home with family: 25
+
+  - name: background
+    label: how they came to university
+    type: categorical
+    options:
+      straight from a school nearby: 40
+      moved from another part of the country: 35
+      international student: 25
+
+  - name: age
+    type: categorical
+    options:
+      "18 or 19": 85
+      "20 to 25": 15
+
+  - name: outgoing
+    label: how easily they meet people
+    type: scale
+    mean: 4
+    sd: 1.7
+    low_label: finds it draining and waits for others to start
+    high_label: starts conversations with anyone
+
+  - name: money_worry
+    label: worry about money
+    type: scale
+    mean: 4.2
+    sd: 1.8
+    low_label: never thinks about it
+    high_label: it shapes most decisions, including social ones
+
+ratings:
+  - id: belonging
+    label: Sense of belonging
+    question: How much do you feel you belong here right now?
+    low_label: not at all
+    high_label: completely
+    expect:
+      - attribute: outgoing
+        direction: positive
+
+guide:
+  - title: The first week
+    question: Tell me about your first week. What do you remember most?
+    probes:
+      - Who did you spend time with?
+      - What surprised you?
+    max_turns: 8
+
+  - title: Finding people
+    question: How did you meet the people you spend time with now?
+    probes:
+      - What have you tried that didn't work?
+      - Where do you feel out of place?
+    max_turns: 9
+
+  - title: Low points
+    question: When was it hardest, and what did you do about it?
+    probes:
+      - Who did you tell?
+    max_turns: 8
+
+  - title: Advice
+    question: What do you wish someone had told you before you arrived?
+    probes:
+      - What should the university do differently in week one?
+    max_turns: 7
+
+models:
+  provider: anthropic

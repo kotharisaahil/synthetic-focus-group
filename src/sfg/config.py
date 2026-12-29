@@ -96,15 +96,12 @@ class CategoricalDim(_DimBase):
         return self
 
 
-class ScaleDim(_DimBase):
-    """An attitude on a bounded integer scale, e.g. price sensitivity from 1 to 7.
+class AnyScale(_DimBase):
+    """What every bounded attitude scale shares, whether it is sampled or read from a panel.
 
     The endpoint labels matter: they are how the language model learns what a 6 means.
     """
 
-    type: Literal["scale"]
-    mean: float
-    sd: float = Field(gt=0)
     low: int = 1
     high: int = 7
     low_label: str
@@ -112,20 +109,85 @@ class ScaleDim(_DimBase):
     anchor: bool = True
 
     @model_validator(mode="after")
-    def _check(self):
+    def _check_bounds(self):
         if self.low >= self.high:
             raise ValueError(f"{self.name}: low must be below high")
+        return self
+
+
+class ScaleDim(AnyScale):
+    """An attitude on a bounded integer scale, e.g. price sensitivity from 1 to 7."""
+
+    type: Literal["scale"]
+    mean: float
+    sd: float = Field(gt=0)
+
+    @model_validator(mode="after")
+    def _check(self):
         if not (self.low <= self.mean <= self.high):
             raise ValueError(f"{self.name}: mean must lie within the scale")
         return self
 
 
+class PanelCategoryDim(_DimBase):
+    """A category read from a panel column, e.g. region or employment."""
+
+    type: Literal["panel_category"]
+    column: str
+
+
+class PanelNumberDim(_DimBase):
+    """A number read from a panel column, e.g. years of experience."""
+
+    type: Literal["panel_number"]
+    column: str
+    unit: Optional[str] = None
+
+
+class PanelScaleDim(AnyScale):
+    """An attitude score read from a panel column. Set low and high to match how it was asked."""
+
+    type: Literal["panel_scale"]
+    column: str
+
+
 Dimension = Annotated[
-    Union[UniformDim, NormalDim, LognormalDim, CategoricalDim, ScaleDim],
+    Union[
+        UniformDim, NormalDim, LognormalDim, CategoricalDim, ScaleDim,
+        PanelCategoryDim, PanelNumberDim, PanelScaleDim,
+    ],
     Field(discriminator="type"),
 ]
 
-NUMERIC_TYPES = ("uniform", "normal", "lognormal", "scale")
+PANEL_TYPES = ("panel_category", "panel_number", "panel_scale")
+NUMERIC_TYPES = ("uniform", "normal", "lognormal", "scale", "panel_number", "panel_scale")
+
+
+# ---------------------------------------------------------------------------
+# Panel: a file of people to recruit from
+# ---------------------------------------------------------------------------
+
+
+class Range(_Base):
+    min: Optional[float] = None
+    max: Optional[float] = None
+
+
+# Panels that come with the tool, by the name a study file uses for them.
+BUILTIN_PANELS = {"us-adults": Path(__file__).parent / "data" / "us-adults.csv"}
+
+
+class PanelSource(_Base):
+    """A CSV with one row per person. Participants are drawn from it whole, so the traits that
+    come from the panel keep the combinations found in the people who answered."""
+
+    file: str = Field(description="Path to a CSV, or 'us-adults' for the people that come with the tool")
+    id_column: str = "id"
+    profile_column: str = Field("profile", description="Optional column of free text about the person")
+    use_profile: bool = Field(True, description="Show participants their full profile text (more input tokens)")
+    where: dict[str, Union[Range, list[Union[str, int, float]]]] = Field(
+        default_factory=dict, description="Who qualifies: column -> allowed values, or {min, max}"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -181,9 +243,9 @@ DEFAULT_MODELS: dict[str, dict[str, str]] = {
         "analyst": "claude-sonnet-5",
     },
     "openai": {
-        "moderator": "gpt-5",
-        "participant": "gpt-5-mini",
-        "analyst": "gpt-5",
+        "moderator": "gpt-6.2-sol",
+        "participant": "gpt-6.1-terra",
+        "analyst": "gpt-6.2-sol",
     },
     "mock": {"moderator": "mock", "participant": "mock", "analyst": "mock"},
 }
@@ -223,19 +285,26 @@ class ModelConfig(_Base):
 class Study(_Base):
     title: str
     objective: str = Field(description="What the research needs to learn")
-    category: str = Field(
-        description="The product category in plain words, e.g. 'milk for coffee at home'. "
-        "Backstories use this instead of the stimulus, so personas aren't primed before the session."
+    topic: str = Field(
+        description="What the group is about in plain words, e.g. 'getting to work' or 'milk for coffee at home'. "
+        "Backstories use this instead of the stimulus, so personas aren't primed before the session.",
     )
-    stimulus: str = Field(description="The product, service, or concept participants react to")
+    stimulus: Optional[str] = Field(
+        None,
+        description="Something to react to: an idea, a draft policy, a message, a product. "
+        "Leave it out when the group is only talking about their experience.",
+    )
     language: str = Field("English", description="Language the whole session is conducted in")
     names: Optional[list[str]] = Field(
         None,
         description="Optional pool of first names that fit the population (e.g. for a study in Japan). "
         "Defaults to a broad international list.",
     )
+    panel: Optional[PanelSource] = Field(None, description="Recruit from a file of people instead of inventing them")
     population: list[Dimension]
-    ratings: list[RatingItem]
+    ratings: list[RatingItem] = Field(
+        default_factory=list, description="Private questions asked before and after. Without any, the report has no before-and-after"
+    )
     guide: list[Topic]
     groups: int = Field(1, ge=1, le=50)
     group_size: int = Field(6, ge=3, le=12)
@@ -244,6 +313,18 @@ class Study(_Base):
     benchmark: Optional[str] = Field(
         None, description="Optional CSV of human response distributions (item_id,value,share)"
     )
+
+    @property
+    def discussing(self) -> str:
+        """What participants are told the session is about."""
+        return self.stimulus or f"{self.topic}. There is nothing to evaluate: speak from your own experience."
+
+    @property
+    def about(self) -> str:
+        """The same, as the moderator and the analyst need it."""
+        if self.stimulus:
+            return f"What participants are reacting to: {self.stimulus}"
+        return f"Topic: {self.topic}. Participants are not reacting to anything; they are speaking from experience."
 
     @field_validator("guide")
     @classmethod
@@ -265,6 +346,11 @@ class Study(_Base):
         ids = [r.id for r in self.ratings]
         if len(ids) != len(set(ids)):
             raise ValueError("rating ids must be unique")
+        from_panel = [d.name for d in self.population if d.type in PANEL_TYPES]
+        if from_panel and self.panel is None:
+            raise ValueError(f"{', '.join(from_panel)}: read from a panel, but the study has no panel section")
+        if self.panel is not None and not from_panel:
+            raise ValueError("the study has a panel, but no population attribute reads from it (use type: panel_category, panel_number or panel_scale)")
         by_name = {d.name: d for d in self.population}
         for item in self.ratings:
             for exp in item.expect:
@@ -284,10 +370,12 @@ class Study(_Base):
 
 
 def load_study(path: str | Path) -> Study:
-    """Load and validate a study YAML. A relative benchmark path resolves against the YAML file."""
+    """Load and validate a study YAML. Relative benchmark and panel paths resolve against the YAML file."""
     path = Path(path)
     data = yaml.safe_load(path.read_text())
     study = Study.model_validate(data)
     if study.benchmark and not Path(study.benchmark).is_absolute():
         study.benchmark = str((path.parent / study.benchmark).resolve())
+    if study.panel and study.panel.file not in BUILTIN_PANELS and not Path(study.panel.file).is_absolute():
+        study.panel.file = str((path.parent / study.panel.file).resolve())
     return study

@@ -20,6 +20,7 @@ from .agents import (
 )
 from .config import Study, Topic
 from .llm import LLM, parallel_map
+from .panel import load_panel
 from .personas import Persona, build_personas
 
 Progress = Optional[Callable[[str], None]]
@@ -53,6 +54,9 @@ class SessionResult:
     analysis: Analysis
     guardrail_events: list[dict[str, Any]] = field(default_factory=list)
     usage: dict[str, dict[str, int]] = field(default_factory=dict)
+    asked_again: int = 0  # replies that were unusable the first time
+    panel: Optional[dict[str, Any]] = None  # where participants were recruited from, if a panel was used
+    finished: str = ""  # local date and time, set when the run is written
 
     @property
     def names(self) -> list[str]:
@@ -66,7 +70,8 @@ def _pick_responders(members: list[Persona], unheard: list[str], last: Optional[
     rest = [m for m in members if m.name not in unheard and m.name != last]
     rng.shuffle(first)
     rng.shuffle(rest)
-    return (first + rest)[:k]
+    just_spoke = [m for m in members if m.name not in unheard and m.name == last]
+    return (first + rest + just_spoke)[:k]  # in a small group, whoever just spoke still gets a turn
 
 
 def run_topic(
@@ -82,6 +87,7 @@ def run_topic(
     progress: Progress,
 ) -> None:
     names = [m.name for m in members]
+    last_index = len(moderator.study.guide) - 1
     heard: set[str] = set()
     used = 0
     topic_turns: list[Turn] = []
@@ -97,7 +103,8 @@ def run_topic(
         if used >= topic.max_turns and not unheard:
             note = "topic budget reached"
             events.append({"group": group, "topic": index, "event": note})
-            say(Turn(group, index, "Moderator", "moderator", "Thanks, everyone. Let's move on.", action="next_topic", note=note))
+            closing = "Thanks, everyone. Let's move on." if index < last_index else "Thanks, everyone. That's all our time."
+            say(Turn(group, index, "Moderator", "moderator", closing, action="next_topic", note=note))
             break
         if unheard and (used >= topic.max_turns or topic.max_turns - used <= len(unheard)) and used > 0:
             target = unheard[0]
@@ -240,7 +247,7 @@ def estimate_calls(study: Study) -> dict[str, int]:
     n = study.groups * study.group_size
     budget = study.groups * sum(t.max_turns for t in study.guide)
     replies = round(budget * 1.5 * (study.group_size / 6) ** 0.5)
-    analyst = 1 if study.groups <= 3 else study.groups + 1
+    analyst = (1 if study.groups <= 3 else study.groups + 1) + 5  # the findings, then a check of each theme
     participant = n + 2 * n * len(study.ratings) + replies  # backstories, rating cards, replies
     moderator = budget
     return {"participant": participant, "moderator": moderator, "analyst": analyst,
@@ -249,7 +256,8 @@ def estimate_calls(study: Study) -> dict[str, int]:
 
 def run_study(study: Study, llm: LLM, progress: Progress = None) -> SessionResult:
     rng = random.Random(study.seed)
-    personas = build_personas(study, llm, rng, progress)
+    panel = load_panel(study) if study.panel else None
+    personas = build_personas(study, llm, rng, progress, panel)
     groups = [[p for p in personas if p.group == g] for g in range(1, study.groups + 1)]
 
     turns: list[Turn] = []
@@ -277,4 +285,6 @@ def run_study(study: Study, llm: LLM, progress: Progress = None) -> SessionResul
         analysis=analysis,
         guardrail_events=events,
         usage=llm.usage(),
+        panel=panel.info() if panel else None,
+        asked_again=llm.asked_again(),
     )

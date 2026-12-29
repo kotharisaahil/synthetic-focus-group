@@ -20,6 +20,6 @@ jobs:
       - name: every example study validates and runs offline
         run: |
           for f in examples/*.yaml; do
-            sfg validate "$f" || exit 1
+            sfg check "$f" || exit 1
             sfg run "$f" --mock --out /tmp/runs || exit 1
           done

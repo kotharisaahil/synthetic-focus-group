@@ -53,7 +53,7 @@ def test_run_writes_all_outputs(small_study, tmp_path):
     for p in paths.values():
         assert p.exists() and p.stat().st_size > 0
     html = paths["report_html"].read_text()
-    assert "Mock run" in html and "Trust check" in html and "How opinions moved" in html
+    assert "practice run" in html and "Reliability checks" in html and "Ratings before and after" in html
     data = json.loads(paths["data"].read_text())
     assert len(data["personas"]) == small_study.group_size
     assert len(paths["calls"].read_text().splitlines()) == len(llm.calls)
@@ -98,7 +98,7 @@ def test_backstories_are_not_primed_with_the_product(small_study):
     _, llm = _run(small_study)
     for call in (c for c in llm.calls if c.role == "backstory"):
         assert "Oatlight" not in call.messages[0]["content"]
-        assert small_study.category in call.messages[0]["content"]
+        assert small_study.topic in call.messages[0]["content"]
 
 
 def test_rating_cards_restate_the_participants_attitudes(small_study):
